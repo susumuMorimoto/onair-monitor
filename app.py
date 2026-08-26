@@ -4,6 +4,7 @@ import datetime
 import re
 import io
 import requests
+import time
 from streamlit_autorefresh import st_autorefresh
 
 st.set_page_config(layout="wide", page_title="OnAir Monitor")
@@ -30,57 +31,76 @@ HEADER_ROW_INDEX = 4
 MATERIAL_LIST = ["S1", "S2", "S3", "D1", "D2", "D3", "P2", "X5", "R3", "R4", "R5", "R6", "OS", "FL"]
 
 def fetch_excel_from_gas(target_date):
-    """GASからファイルIDを取得し、Google Driveから直接ダウンロードする"""
+    """GASからファイルIDを取得し、Google Driveから直接ダウンロードする（リトライ機能付き）"""
     date_str = target_date.strftime('%Y%m%d')
-    try:
-        gas_url = st.secrets.get("gas_api_url", "")
-        if not gas_url or not gas_url.startswith("http"):
-            st.error("【設定エラー】Secretsに 'gas_api_url' が正しく設定されていません。")
-            return None
-            
-        # 1. GASにアクセスしてファイルIDを要求する
-        response = requests.get(gas_url, params={"date": date_str}, timeout=20, allow_redirects=True)
-        
-        if response.status_code != 200:
-            st.error(f"【通信エラー】GASへのアクセスに失敗しました (Status: {response.status_code})")
-            return None
-            
-        text = response.text.strip()
-        
-        if text.startswith("GAS_INTERNAL_ERROR:"):
-            st.error(f"【GAS内部エラー】{text}")
-            return None
-        elif text == "File Not Found":
-            st.warning(f"【見つかりません】{date_str} の進行表がGoogle Driveにありません。")
-            return None
-        elif text == "Error: Date parameter missing":
-            st.error("【GAS応答】日付パラメータが不足しています。")
-            return None
-            
-        # 2. ファイルIDを正しく受け取れた場合、Google Driveから直接ダウンロード！
-        if text.startswith("FILE_ID:"):
-            file_id = text.split("FILE_ID:")[1]
-            
-            # ダイレクトダウンロード用URL
-            download_url = f"https://drive.google.com/uc?export=download&id={file_id}"
-            dl_response = requests.get(download_url, timeout=20)
-            
-            if dl_response.status_code == 200:
-                # 成功！バイナリデータを返す
-                return io.BytesIO(dl_response.content)
-            else:
-                st.error(f"【Drive取得エラー】ファイルのダウンロードに失敗しました (Status: {dl_response.status_code})")
-                return None
-        else:
-            # HTMLが返ってきてしまった場合（ボット弾き）
-            st.error("【Googleブロック】アクセスが弾かれました。Driveフォルダの権限が「リンクを知っている全員」になっているか確認してください。")
-            with st.expander("詳細エラー内容(HTML)を開く"):
-                st.code(text[:1000])
-            return None
-
-    except Exception as e:
-        st.error(f"【取得エラー】({date_str}): {e}")
+    gas_url = st.secrets.get("gas_api_url", "")
+    
+    if not gas_url or not gas_url.startswith("http"):
+        st.error("【設定エラー】Secretsに 'gas_api_url' が正しく設定されていません。")
         return None
+
+    max_retries = 3      # 最大3回まで再挑戦
+    timeout_sec = 35     # 待機時間を20秒から35秒に大幅延長
+    
+    for attempt in range(max_retries):
+        try:
+            # 1. GASにアクセスしてファイルIDを要求する
+            response = requests.get(gas_url, params={"date": date_str}, timeout=timeout_sec, allow_redirects=True)
+            
+            if response.status_code != 200:
+                st.error(f"【通信エラー】GASへのアクセスに失敗しました (Status: {response.status_code})")
+                return None
+                
+            text = response.text.strip()
+            
+            if text.startswith("GAS_INTERNAL_ERROR:"):
+                st.error(f"【GAS内部エラー】{text}")
+                return None
+            elif text == "File Not Found":
+                # ファイルが見つからない場合はリトライせずに終了
+                return None
+            elif text == "Error: Date parameter missing":
+                st.error("【GAS応答】日付パラメータが不足しています。")
+                return None
+                
+            # 2. ファイルIDを正しく受け取れた場合、Google Driveから直接ダウンロード！
+            if text.startswith("FILE_ID:"):
+                file_id = text.split("FILE_ID:")[1]
+                
+                # ダイレクトダウンロード用URL
+                download_url = f"https://drive.google.com/uc?export=download&id={file_id}"
+                dl_response = requests.get(download_url, timeout=timeout_sec)
+                
+                if dl_response.status_code == 200:
+                    # 成功！バイナリデータを返す
+                    return io.BytesIO(dl_response.content)
+                else:
+                    st.error(f"【Drive取得エラー】ファイルのダウンロードに失敗しました (Status: {dl_response.status_code})")
+                    return None
+            else:
+                # HTMLが返ってきてしまった場合（ボット弾き）
+                st.error("【Googleブロック】アクセスが弾かれました。Driveフォルダの権限が「リンクを知っている全員」になっているか確認してください。")
+                return None
+
+        except requests.exceptions.ReadTimeout:
+            # タイムアウトが発生した場合
+            if attempt < max_retries - 1:
+                time.sleep(2) # 2秒待機して再トライ
+                continue
+            else:
+                # 3回やってもダメだった場合のみエラー表示
+                st.error(f"【タイムアウト】Googleサーバーが混み合っています。自動復旧を待ちます ({date_str})")
+                return None
+        except Exception as e:
+            # その他の予期せぬ通信エラー
+            if attempt < max_retries - 1:
+                time.sleep(2)
+                continue
+            else:
+                st.error(f"【取得エラー】({date_str}): {e}")
+                return None
+                
+    return None
 
 @st.cache_data(ttl=60)
 def load_data_for_date(target_date):
@@ -310,12 +330,13 @@ def main():
     df2 = load_data_for_date(tomorrow)
     
     if df1.empty and df2.empty:
-        st.warning("進行表ファイルが見つかりません。")
+        # 画面に無駄なエラーテキストを出さないようにプレースホルダのみ
+        st.markdown("<div style='padding-top:80px; text-align:center; color:gray;'>進行表のデータを確認中...</div>", unsafe_allow_html=True)
         return
 
     df = pd.concat([df1, df2], ignore_index=True)
     if df.empty:
-        st.warning("データが空です。")
+        st.markdown("<div style='padding-top:80px; text-align:center; color:gray;'>表示できる進行表データがありません。</div>", unsafe_allow_html=True)
         return
         
     df = df.sort_values('datetime')
