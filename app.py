@@ -34,72 +34,94 @@ def fetch_excel_from_gas(target_date):
     """GASからファイルIDを取得し、Google Driveから直接ダウンロードする（リトライ機能付き）"""
     date_str = target_date.strftime('%Y%m%d')
     gas_url = st.secrets.get("gas_api_url", "")
-    
+
     if not gas_url or not gas_url.startswith("http"):
         st.error("【設定エラー】Secretsに 'gas_api_url' が正しく設定されていません。")
         return None
 
-    max_retries = 3      # 最大3回まで再挑戦
-    timeout_sec = 35     # 待機時間を20秒から35秒に大幅延長
-    
+    max_retries = 4
+    timeout_sec = 35
+    retryable_status = {404, 408, 429, 500, 502, 503, 504}
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; OnAirMonitor/1.0)"
+    }
+
+    last_status = None
+    last_error = None
+
     for attempt in range(max_retries):
         try:
-            # 1. GASにアクセスしてファイルIDを要求する
-            response = requests.get(gas_url, params={"date": date_str}, timeout=timeout_sec, allow_redirects=True)
-            
+            response = requests.get(
+                gas_url,
+                params={"date": date_str},
+                timeout=timeout_sec,
+                allow_redirects=True,
+                headers=headers,
+            )
+            last_status = response.status_code
+
+            if response.status_code in retryable_status:
+                if attempt < max_retries - 1:
+                    time.sleep(2 ** attempt)
+                    continue
+                st.error(f"【通信エラー】GASへのアクセスに失敗しました (Status: {response.status_code})")
+                return None
+
             if response.status_code != 200:
                 st.error(f"【通信エラー】GASへのアクセスに失敗しました (Status: {response.status_code})")
                 return None
-                
+
             text = response.text.strip()
-            
+
             if text.startswith("GAS_INTERNAL_ERROR:"):
                 st.error(f"【GAS内部エラー】{text}")
                 return None
             elif text == "File Not Found":
-                # ファイルが見つからない場合はリトライせずに終了
                 return None
             elif text == "Error: Date parameter missing":
                 st.error("【GAS応答】日付パラメータが不足しています。")
                 return None
-                
-            # 2. ファイルIDを正しく受け取れた場合、Google Driveから直接ダウンロード！
+
             if text.startswith("FILE_ID:"):
-                file_id = text.split("FILE_ID:")[1]
-                
-                # ダイレクトダウンロード用URL
+                file_id = text.split("FILE_ID:", 1)[1].strip()
                 download_url = f"https://drive.google.com/uc?export=download&id={file_id}"
-                dl_response = requests.get(download_url, timeout=timeout_sec)
-                
-                if dl_response.status_code == 200:
-                    # 成功！バイナリデータを返す
+                dl_response = requests.get(download_url, timeout=timeout_sec, headers=headers)
+
+                if dl_response.status_code == 200 and not dl_response.text.lstrip().startswith("<"):
                     return io.BytesIO(dl_response.content)
-                else:
-                    st.error(f"【Drive取得エラー】ファイルのダウンロードに失敗しました (Status: {dl_response.status_code})")
-                    return None
+
+                if dl_response.status_code in retryable_status and attempt < max_retries - 1:
+                    time.sleep(2 ** attempt)
+                    continue
+
+                st.error(f"【Drive取得エラー】ファイルのダウンロードに失敗しました (Status: {dl_response.status_code})")
+                return None
             else:
-                # HTMLが返ってきてしまった場合（ボット弾き）
+                if attempt < max_retries - 1:
+                    time.sleep(2 ** attempt)
+                    continue
                 st.error("【Googleブロック】アクセスが弾かれました。Driveフォルダの権限が「リンクを知っている全員」になっているか確認してください。")
                 return None
 
-        except requests.exceptions.ReadTimeout:
-            # タイムアウトが発生した場合
+        except requests.exceptions.Timeout as e:
+            last_error = e
             if attempt < max_retries - 1:
-                time.sleep(2) # 2秒待機して再トライ
+                time.sleep(2 ** attempt)
                 continue
-            else:
-                # 3回やってもダメだった場合のみエラー表示
-                st.error(f"【タイムアウト】Googleサーバーが混み合っています。自動復旧を待ちます ({date_str})")
-                return None
+            st.error(f"【タイムアウト】Googleサーバーが混み合っています。自動復旧を待ちます ({date_str})")
+            return None
         except Exception as e:
-            # その他の予期せぬ通信エラー
+            last_error = e
             if attempt < max_retries - 1:
-                time.sleep(2)
+                time.sleep(2 ** attempt)
                 continue
-            else:
-                st.error(f"【取得エラー】({date_str}): {e}")
-                return None
-                
+            st.error(f"【取得エラー】({date_str}): {e}")
+            return None
+
+    if last_status:
+        st.error(f"【通信エラー】GASへのアクセスに失敗しました (Status: {last_status})")
+    elif last_error:
+        st.error(f"【取得エラー】({date_str}): {last_error}")
     return None
 
 @st.cache_data(ttl=60)
