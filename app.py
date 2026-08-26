@@ -114,7 +114,7 @@ def fetch_excel_from_gas(target_date):
                 
     return None
 
-@st.cache_data(ttl=60)
+@st.cache_data(ttl=1800)
 def load_data_for_date(target_date):
     file_buffer = fetch_excel_from_gas(target_date)
     if not file_buffer:
