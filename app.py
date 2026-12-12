@@ -30,6 +30,51 @@ COL_PROGRAM_J = 9
 HEADER_ROW_INDEX = 4
 MATERIAL_LIST = ["S1", "S2", "S3", "D1", "D2", "D3", "P2", "X5", "R3", "R4", "R5", "R6", "OS", "FL"]
 
+BRACKET_PAIRS = (
+    ("＜＜", "＞＞"),
+    ("<<", ">>"),
+    ("≪", "≫"),
+    ("＜", "＞"),
+    ("<", ">"),
+    ("［", "］"),
+    ("[", "]"),
+    ("【", "】"),
+)
+
+def cell_text(row, index):
+    if row is None or index >= len(row) or pd.isna(row[index]):
+        return ""
+    value = str(row[index]).strip()
+    if value.lower() == "nan":
+        return ""
+    return value
+
+def strip_edge_brackets(text):
+    """先頭と末尾の対応するカッコだけ外す"""
+    text = text.strip()
+    while text:
+        removed = False
+        for left, right in BRACKET_PAIRS:
+            if text.startswith(left) and text.endswith(right) and len(text) > len(left) + len(right):
+                text = text[len(left):-len(right)].strip()
+                removed = True
+                break
+        if not removed:
+            break
+    return text
+
+def program_name_from_row(row):
+    """表示名は J 列。空なら G 列、それも空なら H 列。"""
+    name = cell_text(row, COL_PROGRAM_J)
+    if name == "":
+        name = cell_text(row, COL_PROGRAM_G)
+    if name == "":
+        name = cell_text(row, COL_PROGRAM_H)
+    match = re.search(r'(?:<<|≪|＜＜)\s*D[1-3]\s+(.*?)\s+スタート\s*(?:>>|≫|＞＞)', name)
+    if match:
+        name = match.group(1)
+    return strip_edge_brackets(name)
+
 def fetch_excel_from_gas(target_date):
     """GASからファイルIDを取得し、Google Driveから直接ダウンロードする（完全リトライ機能付き）"""
     date_str = target_date.strftime('%Y%m%d')
@@ -114,7 +159,7 @@ def fetch_excel_from_gas(target_date):
                 
     return None
 
-@st.cache_data(ttl=1800)
+@st.cache_data(ttl=60)
 def load_data_for_date(target_date):
     file_buffer = fetch_excel_from_gas(target_date)
     if not file_buffer:
@@ -135,19 +180,18 @@ def load_data_for_date(target_date):
             row = df_raw.iloc[i]
             if len(row) < 8: continue
             
-            val_col4 = str(row[COL_MATERIAL]).strip() if pd.notna(row[COL_MATERIAL]) else ""
-            if val_col4 == "": continue
+            material = str(row[COL_MATERIAL]).strip() if pd.notna(row[COL_MATERIAL]) else ""
+            if material == "": continue
             
             original_time = str(row[COL_TIME]).strip() if pd.notna(row[COL_TIME]) else ""
-            material = val_col4
             program = str(row[COL_PROGRAM_H]).strip() if pd.notna(row[COL_PROGRAM_H]) else ""
             
             if original_time == "05:00:00" and material == "P2": continue
             if material not in MATERIAL_LIST: continue
             if material in ["OS", "FL"]: material = "放送休止"
             
-            trigger_u = str(row[COL_TRIGGER]).strip() if pd.notna(row[COL_TRIGGER]) else ""
-            if trigger_u == 'U':
+            trigger = str(row[COL_TRIGGER]).strip() if pd.notna(row[COL_TRIGGER]) else ""
+            if trigger == "U":
                 last_processed_program = None
                 
             if program != "" and program == last_processed_program:
@@ -156,22 +200,9 @@ def load_data_for_date(target_date):
             if program != "":
                 last_processed_program = program
 
-            program_display_val = ""
-            if len(row) > COL_PROGRAM_J:
-                program_display_val = str(row[COL_PROGRAM_J]).strip() if pd.notna(row[COL_PROGRAM_J]) else ""
-                
-            if program_display_val == "":
-                 if len(row) > COL_PROGRAM_G:
-                     program_display_val = str(row[COL_PROGRAM_G]).strip() if pd.notna(row[COL_PROGRAM_G]) else ""
-            
-            if program_display_val == "":
-                program_display_val = program
-                
-            match = re.search(r'(?:<<|≪|＜＜)\s*D[1-3]\s+(.*?)\s+スタート\s*(?:>>|≫|＞＞)', program_display_val)
-            if match:
-                program_display_val = match.group(1)
-            
-            program_display_val = program_display_val.replace('<', '').replace('>', '').replace('≪', '').replace('≫', '')
+            # U の行は直上の行の番組名を使う
+            source_row = df_raw.iloc[i - 1] if trigger == "U" and i > 0 else row
+            program_display_val = program_name_from_row(source_row)
             
             try:
                 if isinstance(row[COL_TIME], datetime.time):
