@@ -241,7 +241,8 @@ def load_data_for_date(target_date):
                 'time_str': time_str_val, 
                 'material': material,
                 'program': program,
-                'program_display': program_display_val
+                'program_display': program_display_val,
+                'trigger_u': trigger == "U"
             })
             
         return pd.DataFrame(data_rows)
@@ -383,6 +384,33 @@ def main():
         return
         
     df = df.sort_values('datetime')
+
+    color_map = {
+        "D1": "#C0C0C0", "D2": "#00FFFF", "D3": "#FFFF00", "P2": "#B8860B", "S1": "#00b31e",
+        "S2": "#FF8000", "S3": "#FF00FF", "X5": "#4B0082", "放送休止": "#000033"
+    }
+    text_color_map = {
+        "X5": "white", "放送休止": "white", "P2": "white"
+    }
+
+    # U の行は、時刻のマスだけ直前の列の色を引き継ぐ
+    prev_time_bg = None
+    prev_time_fg = "black"
+    time_bgs = []
+    time_fgs = []
+    for _, row in df.iterrows():
+        own_bg = color_map.get(row['material'], "#FFFFFF")
+        own_fg = text_color_map.get(row['material'], "black")
+        if bool(row['trigger_u']) and prev_time_bg:
+            time_bgs.append(prev_time_bg)
+            time_fgs.append(prev_time_fg)
+        else:
+            time_bgs.append("")
+            time_fgs.append("black")
+            prev_time_bg = own_bg
+            prev_time_fg = own_fg
+    df['time_bg'] = time_bgs
+    df['time_fg'] = time_fgs
     
     now_naive = now_dt.replace(tzinfo=None)
     candidates = df[df['datetime'] <= now_naive]
@@ -392,14 +420,6 @@ def main():
     
     df_display = df.iloc[start_index:].copy()
     
-    color_map = {
-        "D1": "#C0C0C0", "D2": "#00FFFF", "D3": "#FFFF00", "P2": "#B8860B", "S1": "#00b31e",
-        "S2": "#FF8000", "S3": "#FF00FF", "X5": "#4B0082", "放送休止": "#000033"
-    }
-    text_color_map = {
-        "X5": "white", "放送休止": "white", "P2": "white"
-    }
-    
     html_content = '<div style="display: flex; overflow-x: auto; white-space: nowrap; height: 95vh; width: 100%; gap: 0px; padding-top: 55px; margin-margin-top: -40px; box-sizing: border-box;">'
     
     last_date_display = None
@@ -408,6 +428,8 @@ def main():
         mat = row['material']
         bg = color_map.get(mat, "#FFFFFF")
         txt = text_color_map.get(mat, "black")
+        time_bg = row['time_bg'] or "rgba(255,255,255,0.3)"
+        time_fg = row['time_fg'] or "black"
         
         width = "80px" 
         if mat == "放送休止":
@@ -459,7 +481,7 @@ def main():
         card_html = f"""
 <div style="flex: 0 0 {width}; min-width: {width}; max-width: {width}; position: relative; z-index: 0; background-color: {bg}; color: {txt}; display: flex; flex-direction: column; align-items: stretch; height: 100%; box-sizing: border-box;">
     <div class="{pulse_class}" style="flex-grow: 1; display: flex; flex-direction: column; {border_style} box-sizing: border-box;">
-        <div style="height: 45px; width: 100%; border-bottom: 1px solid rgba(0,0,0,0.1); display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 24px; background-color: rgba(255,255,255,0.3); color: black; box-sizing: border-box;">{time_str}</div>
+        <div style="height: 45px; width: 100%; border-bottom: 1px solid rgba(0,0,0,0.1); display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 24px; background-color: {time_bg}; color: {time_fg}; box-sizing: border-box;">{time_str}</div>
         <div style="height: 120px; width: 100%; display: flex; flex-direction: column; justify-content: {mat_justify}; align-items: center; font-weight: bold; font-size: 28px; padding-top: 5px; padding-bottom: 5px; box-sizing: border-box;">{mat}</div>
         {program_html}
     </div>
