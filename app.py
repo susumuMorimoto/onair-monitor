@@ -1,4 +1,5 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 import datetime
 import re
@@ -340,6 +341,11 @@ def main():
             .header-title-container { font-size: 32px; width: auto; }
             .header-logo-text { margin-right: 30px; }
         }
+        div[data-testid="stCustomComponentV1"] {
+            height: 0 !important;
+            min-height: 0 !important;
+            overflow: hidden !important;
+        }
         </style>
     """, unsafe_allow_html=True)
 
@@ -420,7 +426,7 @@ def main():
     
     df_display = df.iloc[start_index:].copy()
     
-    html_content = '<div style="display: flex; overflow-x: auto; white-space: nowrap; height: 95vh; width: 100%; gap: 0px; padding-top: 55px; margin-margin-top: -40px; box-sizing: border-box;">'
+    html_content = '<div id="onair-scroll" style="display: flex; overflow-x: auto; white-space: nowrap; height: 95vh; width: 100%; gap: 0px; padding-top: 55px; margin-margin-top: -40px; box-sizing: border-box;">'
     
     last_date_display = None
     
@@ -494,6 +500,42 @@ def main():
     html_content += "</div>"
     
     st.markdown(html_content, unsafe_allow_html=True)
+    # スクロールして放置されたら、今の番組（左端）へ戻す
+    components.html(
+        """
+        <script>
+        (function () {
+          var SNAP_MS = 60000;
+          var doc = window.parent.document;
+          function scroller() {
+            return doc.getElementById("onair-scroll");
+          }
+          function snapLeft() {
+            var el = scroller();
+            if (!el || el.scrollLeft <= 0) return;
+            el.scrollTo({ left: 0, behavior: "smooth" });
+          }
+          var timer = null;
+          function arm() {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(snapLeft, SNAP_MS);
+          }
+          function bind() {
+            var el = scroller();
+            if (!el || el.getAttribute("data-snap-bound")) return;
+            el.setAttribute("data-snap-bound", "1");
+            ["scroll", "pointerdown", "wheel", "touchstart", "touchmove"].forEach(function (name) {
+              el.addEventListener(name, arm, { passive: true });
+            });
+            arm();
+          }
+          bind();
+          setInterval(bind, 1000);
+        })();
+        </script>
+        """,
+        height=0,
+    )
 
 if __name__ == "__main__":
     main()
