@@ -428,8 +428,11 @@ def main():
         mat = row['material']
         bg = color_map.get(mat, "#FFFFFF")
         txt = text_color_map.get(mat, "black")
-        time_bg = row['time_bg'] or "rgba(255,255,255,0.3)"
-        time_fg = row['time_fg'] or "black"
+        # 時刻は番組色の上に白い膜を載せる。U の行も 12:00 などと同じ濃さにする
+        if row['time_bg']:
+            time_fill = f"linear-gradient(rgba(255,255,255,0.3), rgba(255,255,255,0.3)), {row['time_bg']}"
+        else:
+            time_fill = "rgba(255,255,255,0.3)"
         
         width = "80px" 
         if mat == "放送休止":
@@ -481,7 +484,7 @@ def main():
         card_html = f"""
 <div style="flex: 0 0 {width}; min-width: {width}; max-width: {width}; position: relative; z-index: 0; background-color: {bg}; color: {txt}; display: flex; flex-direction: column; align-items: stretch; height: 100%; box-sizing: border-box;">
     <div class="{pulse_class}" style="flex-grow: 1; display: flex; flex-direction: column; {border_style} box-sizing: border-box;">
-        <div style="height: 45px; width: 100%; border-bottom: 1px solid rgba(0,0,0,0.1); display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 24px; background-color: {time_bg}; color: {time_fg}; box-sizing: border-box;">{time_str}</div>
+        <div style="height: 45px; width: 100%; border-bottom: 1px solid rgba(0,0,0,0.1); display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 24px; background: {time_fill}; color: black; box-sizing: border-box;">{time_str}</div>
         <div style="height: 120px; width: 100%; display: flex; flex-direction: column; justify-content: {mat_justify}; align-items: center; font-weight: bold; font-size: 28px; padding-top: 5px; padding-bottom: 5px; box-sizing: border-box;">{mat}</div>
         {program_html}
     </div>
